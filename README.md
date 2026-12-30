@@ -1,6 +1,6 @@
 # Sakura Wars 4: Fall in Love, Maiden — English translation (Dreamcast)
 
-A fan translation of *Sakura Taisen 4: Koi Seyo Otome* (Sega / Red / Overworks, Dreamcast, 2002), サクラ大戦4 ～恋せよ乙女～. **Version 1.0**, 1 disc.
+A fan translation of *Sakura Taisen 4: Koi Seyo Otome* (Sega / Red / Overworks, Dreamcast, 2002), サクラ大戦4 ～恋せよ乙女～. **Version 1.1**, 1 disc.
 
 The troupes of Tokyo and Paris share one stage in the last chapter of Ichiro Ogami's story.
 
@@ -34,7 +34,7 @@ You need your own copy of the game as GDI. On each disc only the last data track
 
 | track03.bin | Japanese SHA-1 | patched SHA-1 |
 |---|---|---|
-| Disc 1 | `48e41a3d4e1472fd027f4a39970dca67ebea43e7` | `aeb36efc858efe7f4a86919676970b110c011d19` |
+| Disc 1 | `48e41a3d4e1472fd027f4a39970dca67ebea43e7` | `def6782b923d8f78c9740a3ed027ae90a84f4a59` |
 
 Download the zip from the [Releases page](https://github.com/second-save/sakura-wars-4-en/releases/latest) and apply it with [xdelta3](https://github.com/jmacd/xdelta) or [Delta Patcher](https://github.com/marco-calautti/DeltaPatcher):
 
