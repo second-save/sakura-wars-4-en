@@ -8,6 +8,7 @@ SUBS = 'Movie dialogue was transcribed from the sound by machine; a few short li
 STAFF = 'Staff and voice actor names were read from kanji; readings of less known people are guesses.'
 SOFT = 'A few suggestive lines about underage characters were reworded. No story content was removed; the voices still say the original.'
 SAVE = 'Saves from the Japanese version were not tested with the patch: start a new game.'
+FILMS = '**New in 1.1:** the translated movies play at the right speed. In 1.0 they could stutter, run too fast and then freeze, because the re-encoded parts had lost the timing marks of the original. The rest of the game is as in 1.0, so saves of 1.0 should keep working. Apply the patch to the Japanese disc, not to a patched one.'
 G = {
  'sw1': dict(slug='sakura-wars-1-en', zip='sakura-wars-1', title='Sakura Wars', jp='サクラ大戦', orig='*Sakura Taisen* (Sega / Red, Dreamcast, 2000)', disc='2 discs', track='track03.bin',
    lead='Ensign Ichiro Ogami is posted to the Imperial Theater in a steam-powered Tokyo, where the actresses of the Imperial Opera Revue are also the pilots who defend the city.',
@@ -40,6 +41,7 @@ G = {
 
 
 def page(k):
+    ver = '1.0' if k in ('kn', 'on') else '1.1'; news = '' if ver == '1.0' else FILMS
     g = G[k]; slug = g['slug']; url = 'https://github.com/second-save/' + slug; raw = 'https://raw.githubusercontent.com/second-save/%s/main/docs/media/' % slug
     pics = sorted(f for f in os.listdir('docs/media') if f.endswith('.png')) if os.path.isdir('docs/media') else []; assert len(pics) >= 6, (k, pics)
     rows = [l.split('|')[1:-1] for l in open('dist/%s-sha1.md' % k)][2:]; n = len(rows); disc = lambda i: g.get('names', ('Disc 1', 'Disc 2', 'Disc 3'))[i]
@@ -50,7 +52,7 @@ def page(k):
     others = ', '.join('[%s](https://github.com/second-save/%s)' % (o['title'].split(':')[0] if o['slug'] != 'sakura-wars-kinematron-en' else 'Kinematron', o['slug']) for q, o in G.items() if q != k)
     open('README.md', 'w').write(f'''# {g['title']} — English translation (Dreamcast)
 
-A fan translation of {g['orig']}, {g['jp']}. **Version 1.0**, {g['disc']}.
+A fan translation of {g['orig']}, {g['jp']}. **Version {ver}**, {g['disc']}.
 
 {g['lead']}
 
@@ -91,6 +93,8 @@ If you enjoy it: [ko-fi.com/second_save](https://ko-fi.com/second_save)
 ''')
     os.makedirs('work/pages', exist_ok=True)
     open('work/pages/%s-notes.md' % k, 'w').write(f'''English fan translation of {g['orig']}, {g['jp']}, {g['disc']}.
+
+{news}
 
 **Translated:** {'; '.join(p[0][0].lower() + p[0][1:] if p[0].split()[0] in ('Story,', 'Menus,', 'Movies') else p[0] for p in g['parts'] if p[1].startswith(('English', 'Sub')))}. No honorifics.
 

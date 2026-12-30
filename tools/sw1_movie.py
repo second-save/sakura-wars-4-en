@@ -134,7 +134,7 @@ class Edit:
 
     def __call__(s, n, fr):
         new, f = None, None
-        if s.card and n < 2.6 * s.fps:
+        if s.card and n < 3 * s.fps:                  # the card stays 2.9 s; heading() sees when the film starts
             new = s.heading(fr.astype(np.float32))
         elif s.card and 14.5 * s.fps < n < 21.5 * s.fps:
             f = fr.astype(np.float32); a = float((s.hp(f)[s.top] * s.hj[s.top]).sum() / (s.hj[s.top] ** 2).sum())

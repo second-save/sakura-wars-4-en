@@ -14,7 +14,7 @@ G = {
    shots=[('episode', 'sw1_a', 5), ('black-nest', 'sw1_a', 14), ('dialogue', 'sw1_a', 54), ('rescue', 'sw1_f', 25), ('duel', 'sw1_f', 48), ('film', 'sw1_MOVIE002', 12.5), ('cooking', 'sw1_d', 25), ('koi-koi', 'sw1_e', 9), ('save', 'sw1_b', 5)],
    gif=[('sw1_a', 4, 2), ('sw1_f', 22.5, 3.5), ('sw1_f', 46, 3), ('sw1_d', 22, 2)]),
  'sw2': dict(slug='sakura-wars-2-en', back=(40, 22, 60), edge=(190, 120, 200), song=(M + 'sw2_SK2MV_00.wav', 9), film=('sw2_op', -8.8),
-   trailer=[first('Sakura Wars 2', 'Thou Shalt Not Die'), ('song', 26), ('sw2_a', 27, 4), ('sw2_a', 53, 5), ('sw2_a', 65, 4), ('sw2_a', 91, 5), ('sw2_SK2MV_11', 7.5, 4), ('sw2_b', 12, 4), ('sw2_d', 26, 6), ('sw2_c', 35, 4), ('song', 74), last('sakura-wars-2-en', ALL)],
+   trailer=[first('Sakura Wars 2', 'Thou Shalt Not Die'), ('song', 26), ('sw2_a', 27, 4), ('sw2_a', 53, 5), ('sw2_a', 65, 4), ('sw2_a', 92, 5), ('sw2_SK2MV_11', 7.5, 4), ('sw2_b', 12, 4), ('sw2_d', 26, 6), ('sw2_c', 35, 4), ('song', 74), last('sakura-wars-2-en', ALL)],
    shots=[('program', 'sw2_a', 1), ('oni-oh', 'sw2_a', 29.5), ('villains', 'sw2_a', 57), ('strategist', 'sw2_a', 73.5), ('film', 'sw2_SK2MV_11', 11), ('minigame', 'sw2_d', 15), ('three', 'sw2_d', 44.8), ('card-game', 'sw2_c', 38.8), ('save', 'sw2_b', 22)],
    gif=[('sw2_a', 55, 3), ('sw2_a', 71, 2), ('sw2_d', 42, 3.5)]),
  'sw3': dict(slug='sakura-wars-3-en', back=(20, 28, 62), edge=(178, 146, 84), song=(M + 'sw3_OP1.wav', 0), film=('sw3_OP1', 0),

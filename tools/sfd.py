@@ -1,15 +1,15 @@
 """Sofdec (.SFD = MPEG-1 program stream, 2048-byte packs) video patching without remuxing.
 
-Only the GOPs whose frames change are re-encoded, each to exactly the byte size of the GOP it replaces
-(zero stuffing), so every pack keeps its place and the audio interleave/buffering is untouched.
-Re-encoded GOPs keep the original's two B pictures between anchors: the game's player drops B pictures to keep up, and
-a stretch with none (v0.9) played in slow motion. The video PES timestamps inside them are rewritten.
+Only the GOPs whose frames change are re-encoded. Every new picture takes the exact place of the one it replaces (zeros fill the rest) and keeps its
+type, number and buffer delay; GOP headers and timestamps are not touched. The game's player needs all of that: with new GOPs that only had
+the right total size (v1.0: time codes at 0, missing timestamps, other picture types), films ran at double speed, then froze.
 
   patch(src, dst, edit)   edit(n, frame HxWx3 uint8 array) -> new array, or None when frame n is unchanged
 """
-import re, subprocess
+import ctypes, os, re, subprocess
 import numpy as np
 
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); _C = None
 W, H, TICK, FPS = 480, 336, 3000, 30   # set per movie by info(); TICK = one frame in 90 kHz units
 
 
@@ -95,127 +95,99 @@ def matrices(hdr):
 ZZ = sorted(range(64), key=lambda i: (i // 8 + i % 8, (i // 8 if (i // 8 + i % 8) % 2 else i % 8)))
 
 
-def encode(raw, q, mats, bf=2):
-    extra = []
-    for opt, m in zip(('-intra_matrix', '-inter_matrix'), mats):
-        if m:
-            extra += [opt, ','.join(str(m[ZZ.index(i)]) for i in range(64))]      # streams store zigzag order, ffmpeg takes rows
-    r = subprocess.run(['ffmpeg', '-v', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', '%dx%d' % (W, H), '-r', '%.3f' % FPS, '-i', '-',
-                        '-c:v', 'mpeg1video', '-q:v', str(q), '-g', '300', '-bf', str(bf), '-b_strategy', '0', '-sc_threshold', '1000000000'] + extra + ['-f', 'mpeg1video', '-'],
-                       input=raw, stdout=subprocess.PIPE, check=True).stdout
-    return r[:-4] if r.endswith(b'\0\0\1\xb7') else r
+def lib():
+    global _C
+    if _C is None:
+        so = ROOT + '/work/mpgenc.so'; src = ROOT + '/tools/mpgenc.c'
+        if not os.path.exists(so) or os.path.getmtime(so) < os.path.getmtime(src):
+            L = ['libavcodec', 'libavutil', 'libswscale']; t = '%s.%d' % (so, os.getpid())       # several films are made at the same time
+            subprocess.check_call(['cc', '-O2', '-shared', '-fPIC', '-o', t, src] + subprocess.check_output(['pkg-config', '--cflags', '--libs'] + L, text=True).split()); os.replace(t, so)
+        _C = ctypes.CDLL(so)
+    return _C
 
 
-def fit(raw, budget, seq, bf=2, may=False):
-    # the stream has one sequence header: later GOPs keep whatever matrices the last header loaded, so ours must load the same
-    mats = matrices(seq)
-    lo, hi, best = 2, 31, None
-    while lo <= hi:                                   # smallest quantiser that fits
-        q = (lo + hi) // 2
-        e = encode(raw, q, mats, bf)
-        if len(e) <= budget:
-            best, hi = e, q - 1
-        else:
-            lo = q + 1
-    if best is None and may: return None
-    assert best is not None, 'GOP does not fit %d bytes even at q=31' % budget
-    best = bytearray(best)
-    assert best[:4] == b'\0\0\1\xb3'
-    best[4:11] = seq[4:11]                            # same size/aspect/rate/bitrate fields as the original header
-    best[11] = seq[11] & 0xfc | best[11] & 3
-    got = matrices(best)
-    assert all(g == m for g, m in zip(got, mats) if m) and all(m or not g or len(set(g)) == 1 for g, m in zip(got, mats)), 'matrices differ'
-    return bytes(best)
+def encode(yuv, types, q, mats):
+    """pictures in display order -> [bytes of each picture from its start code on], in coded order"""
+    run = [0]
+    for x in types: run.append(run[-1] + 1 if x == 3 else 0)
+    if max(run) > 16:                                     # libavcodec's limit; B pictures don't need each other: every second one at a time, with the same anchors
+        F = W * H * 3 // 2; o = {}
+        for half in 0, 1:
+            at = [i for i, x in enumerate(types) if x != 3 or run[i + 1] % 2 == half]; code = sorted(at, key=lambda i: (next((j for j in range(i, len(types)) if types[j] != 3), i), types[i] == 3, i))
+            o.update(zip(code, encode(b''.join(yuv[i * F:i * F + F] for i in at), [types[i] for i in at], [q[i] for i in at], mats)))
+        return [o[i] for i in sorted(o, key=lambda i: (next((j for j in range(i, len(types)) if types[j] != 3), i), types[i] == 3, i))]
+    n = len(types); cap = 1 << 23; out = ctypes.create_string_buffer(cap); size = (ctypes.c_int * n)()
+    m = [(ctypes.c_uint16 * 64)(*(x[ZZ.index(i)] for i in range(64))) if x else None for x in mats]      # streams store zigzag order, the encoder takes rows
+    r = lib().enc(W, H, n, yuv, bytes(types), (ctypes.c_int * n)(*q), m[0], m[1], out, cap, size); assert r > 0, r
+    d, o, a = out.raw[:r], [], 0
+    for s in size: o.append(d[d.index(b'\0\0\1\0', a):a + s]); a += s
+    return o
 
 
-def spread(e, at, budget):
-    """fills a re-encoded GOP up to its size: zeros go in front of the pictures, so that each starts where the original's did (at) or as near as fits.
-    All zeros at the end (until December 28) starved the player: a film of Oogami stopped for good at a run of 220 KB"""
-    cut = [m.start() for m in re.finditer(rb'\x00\x00\x01\x00', e)] + [len(e)]; assert len(cut) == len(at) + 1, (len(cut), len(at)); o = bytearray(e[:cut[0]])
-    for k, want in enumerate(at):
-        o += bytes(max(0, min(want, budget - (len(e) - cut[k])) - len(o))) if k else b''; o += e[cut[k]:cut[k + 1]]
-    return bytes(o) + bytes(budget - len(o))
-
-
-def stamp(v, tag):
-    return bytes([tag << 4 | (v >> 30 & 7) << 1 | 1, v >> 22 & 0xff, (v >> 15 & 0x7f) << 1 | 1, v >> 7 & 0xff, (v & 0x7f) << 1 | 1])
-
-
-def read_stamp(b):
-    return (b[0] >> 1 & 7) << 30 | b[1] << 22 | (b[2] >> 1) << 15 | b[3] << 7 | b[4] >> 1
+def fit(chunk, plain, before, old, mats):
+    """Pictures of one GOP, each no bigger than the one it replaces and with its type, number and place in the order.
+    chunk: new pictures in display order; plain: the original ones; before: the last anchor of the GOP before, or None; old: the original's bytes of each picture, in coded order"""
+    ref = [o[4] << 2 | o[5] >> 6 for o in old]; kind = [o[5] >> 3 & 7 for o in old]; n = len(old); lead = kind[ref.index(0)] == 3
+    # a few bytes = "same as the picture before" (or, for a B, one of its neighbours): kept as it is, so it repeats the new picture
+    same = [len(o.rstrip(b'\0')) < 200 and kind[k] != 1 for k, o in enumerate(old)]
+    flat = [plain[r].reshape(-1, 3).std(0).max() < 4 for r in ref]; flash = [False] * n
+    part = [0. if s else 1. for s in same]                # share of the change shown; less when a picture is too big even with the coarsest quantiser
+    low = [2] * n; q = [31 if s else 6 for s in same]; best = buf = None; found = 0
+    for turn in range(120):
+        if buf is None:
+            ctx = lead or kind[0] == 2; fr = [before] * ctx; anchor = before; types = [1] * ctx + [kind[ref.index(k)] for k in range(n)]
+            for i, c in enumerate(chunk):
+                k = ref.index(i); a = part[k]; f = plain[i] if flash[k] else c
+                if a < 1 and not flash[k]: f = (anchor + a * (c.astype(np.float32) - anchor)).astype(np.uint8)
+                if kind[k] != 3: anchor = f
+                fr.append(f)
+            raw = b''.join(f.tobytes() for f in fr); buf = ctypes.create_string_buffer(len(raw) // 2); assert lib().yuv(W, H, len(fr), raw, buf) == 0
+        new = encode(buf, types, [2] * ctx + [q[ref.index(k)] for k in range(n)], mats)[ctx:]
+        big = [k for k in range(n) if len(new[k]) > len(old[k]) and not same[k]]; stuck = [k for k in big if q[k] == 31]
+        if not big: found += 1; best = min(best or (sum(q), new), (sum(q), new), key=lambda b: b[0])
+        if found > 3: break
+        assert all(part[k] > 0 for k in stuck), 'pictures %s do not fit: %s > %s' % (stuck, [len(new[k]) for k in stuck], [len(old[k]) for k in stuck])
+        for k in stuck:
+            buf = best = None; found = 0
+            if flat[k]: flash[k] = same[k] = True; q[k] = 31                                 # one-coloured flash without room for letters: the original's own bytes
+            elif kind[k] == 1 and before is not None: kind[k] = 2; low[k] = q[k] = 2          # blank full picture without room for letters: predicted from the one before instead
+            else: part[k] = max(0, part[k] - .25)
+        for k in set(big) - set(stuck): low[k] = min(31, q[k] + 1)
+        q = [31 if same[k] else min(31, max(low[k], round(q[k] * (len(new[k]) / len(old[k])) ** .9 + .3))) for k in range(n)]
+    assert best, 'no quantisers found'; new = best[1]
+    out = []
+    for k in range(n):
+        if same[k]: out.append(old[k]); continue
+        b = bytearray(new[k]); assert b[5] >> 3 & 7 == kind[k] and len(b) <= len(old[k]), (k, kind)
+        b[4:8] = old[k][4:5] + bytes([old[k][5] & 0xc7 | kind[k] << 3, old[k][6]]) + bytes([old[k][7] & 0xf8 | b[7] & 7]); out.append(bytes(b).ljust(len(old[k]), b'\0'))      # number and buffer delay of the original
+    return b''.join(out), [(k, a) for k, a in enumerate(part) if a < 1 and not same[k] or flash[k]], [k for k in range(n) if kind[k] != old[k][5] >> 3 & 7]
 
 
 def patch(src, dst, edit):
     d = bytearray(open(src, 'rb').read()); info(d)
     slots = video_slots(d)
-    es = bytearray(b''.join(d[o:o + n] for o, n, _, _ in slots))
-    gl, pics = gops(bytes(es))
-    seq = bytes(es[:160])
-    assert seq[:4] == b'\0\0\1\xb3'
-    # timestamp convention check on the original: PTS of a packet = first picture starting in it
-    first = next(s for s in slots if s[3] > 1)
-    pts0 = read_stamp(d[first[2]:first[2] + 5]) - pics[0][1] * TICK
-    import bisect
-    ppos = [p for p, _ in pics]
-    def first_pic(a, b):
-        k = bisect.bisect_left(ppos, a)
-        return pics[k][1] if k < len(pics) and ppos[k] < b else None
-    a = ok = tot = 0
-    bounds = []
-    for o, n, to, tl in slots:
-        bounds.append(a)
-        if tl > 1:
-            disp = first_pic(a, a + n)
-            tot += 1
-            if disp is None:                    # some streams stamp the packet after the one a picture starts in
-                disp = pics[max(0, bisect.bisect_left(ppos, a) - 1)][1]
-            ok += abs(read_stamp(d[to:to + 5]) - pts0 - disp * TICK) < 300
-        a += n
-    print('timestamp convention holds for %d/%d stamped packets' % (ok, tot))
-    assert ok > tot * 0.98
-    bf = 2 if any(es[p + 5] >> 3 & 7 == 3 for p in ppos) else 0      # Sakura Taisen's movies have no B pictures at all
-    # re-encode the dirty GOPs
-    dirty, buf, gi, n = [], [], 0, 0
-    src_frames = frames(src)
-    for gi, (ga, gb, first_disp, cnt) in enumerate(gl):
-        chunk, changed = [], False
+    es = bytearray(b''.join(d[o:o + n] for o, n, _, _ in slots)); orig = bytes(es)
+    gl, pics = gops(orig); assert orig[:4] == b'\0\0\1\xb3'; mats = matrices(orig[:160])
+    ppos = [p for p, _ in pics]; end = orig.rfind(b'\0\0\1\xb7'); done = c0 = 0; src_frames = frames(src); last = None; leans = False; less = []; ip = []
+    for ga, gb, first_disp, cnt in gl:
+        chunk, plain, changed = [], [], False
         for k in range(cnt):
             fr = next(src_frames, None)
-            if fr is None:
-                break
-            new = edit(first_disp + k, fr)
-            changed |= new is not None
-            chunk.append(fr if new is None else new)
-        if changed and len(chunk) == cnt:
-            new = fit(b''.join(c.tobytes() for c in chunk), gb - ga, seq, bf, gb - ga < 8000)
-            if new is None:                         # nearly empty group (still or black picture): stays as it was
-                print('  NO ROOM: %s frames %d-%d (%.1f-%.1f s) keep the original picture' % (src, first_disp, first_disp + cnt - 1, first_disp / FPS, (first_disp + cnt) / FPS), flush=True); continue
-            c0 = bisect.bisect_left(ppos, ga); es[ga:gb] = spread(new, [p - ga for p in ppos[c0:c0 + cnt]], gb - ga)
-            dirty.append((ga, gb, first_disp, bisect.bisect_left(ppos, ga), cnt))
-            if len(dirty) % 20 == 0:
-                print('  re-encoded %d GOPs (frame %d)' % (len(dirty), first_disp), flush=True)
-    # new picture positions inside dirty GOPs, then write payloads + timestamps back
-    newpics = {}                                      # position -> (display index, decode index)
-    for ga, gb, first_disp, coded, cnt in dirty:
-        hits = [ga + m.start() for m in re.finditer(rb'\x00\x00\x01\x00', bytes(es[ga:gb]))]
-        refs = [es[q + 4] << 2 | es[q + 5] >> 6 for q in hits]
-        kinds = [es[q + 5] >> 3 & 7 for q in hits]    # 1 I, 2 P, 3 B
-        assert sorted(refs) == list(range(cnt)) and kinds.count(1) == 1 and (not bf or kinds.count(3) >= (cnt - 2) // 3), (first_disp, kinds)
-        for k, (q, r) in enumerate(zip(hits, refs)):
-            newpics[q] = first_disp + r, coded + k
-    npos = sorted(newpics)
-    dstart = [g[0] for g in dirty]
-    for (o, n, to, tl), a in zip(slots, bounds):
-        d[o:o + n] = es[a:a + n]
-        k = bisect.bisect_right(dstart, a + n - 1) - 1
-        if tl > 1 and k >= 0 and (dirty[k][1] > a):          # packet overlaps a re-encoded GOP
-            j = bisect.bisect_left(npos, a)
-            if j < len(npos) and npos[j] < a + n:
-                pts, dts = (round(pts0 + x * TICK) for x in newpics[npos[j]])
-                d[to:to + tl] = stamp(pts, 2) if tl == 5 else stamp(pts, 3) + stamp(dts, 1)      # as the original does
-            elif first_pic(a, a + n) is None or dirty[k][0] <= a:
-                # no picture starts here any more; stuffing must come before the STD buffer field
-                std = bytes(d[to - 2:to]) if d[to - 2] & 0xc0 == 0x40 else b''
-                d[to - len(std):to + tl] = b'\xff' * (tl - 1) + std + b'\x0f'
+            if fr is None: break
+            new = edit(first_disp + k, fr); changed |= new is not None; chunk.append(fr if new is None else new); plain.append(fr)
+        if len(chunk) < cnt: break
+        at = ppos[c0:c0 + cnt] + [end if ga < end < gb else gb]; c0 += cnt; old = [orig[a:b] for a, b in zip(at, at[1:])]
+        kind = {o[4] << 2 | o[5] >> 6: o[5] >> 3 & 7 for o in old}; assert sorted(kind) == list(range(cnt))
+        if changed or leans and kind[0] == 3:              # the first B pictures lean on the GOP before
+            es[at[0]:at[-1]], soft, pred = fit(chunk, plain, last, old, mats); done += 1; ip += [c0 - cnt + k for k in pred]; less += [(c0 - cnt + k, a) for k, a in soft]
+        last, leans = chunk[max(k for k in kind if kind[k] != 3)], changed
+    a = 0
+    for o, n, _, _ in slots: d[o:o + n] = es[a:a + n]; a += n
+    def head(e):                                                  # place, code and content of every header; the type of a picture is left out (see fit)
+        for m in re.finditer(rb'\x00\x00\x01[\x00\xb3\xb7\xb8]', e):
+            h = bytearray(e[m.start() + 3:m.start() + 8])
+            if h[0] == 0: h[2] &= 0xc7; h[4] &= 0xf8
+            yield m.start(), bytes(h)
+    assert len(es) == len(orig) and list(head(es)) == list(head(orig))       # the player must not see any difference but the pictures
     open(dst, 'wb').write(d)
-    print('re-encoded %d of %d GOPs -> %s' % (len(dirty), len(gl), dst))
+    print('re-encoded %d of %d GOPs -> %s; pictures with part of the change: %d %s, full ones made predicted: %d %s' % (done, len(gl), dst, len(less), less, len(ip), ip), flush=True)

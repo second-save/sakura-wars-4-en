@@ -25,12 +25,12 @@ for n, k in enumerate(discs, 1):
         ha, hb = sha(a[t]), sha(b[t])
         if ha == hb:
             continue
-        x = '%s/disc%d-track%02d.xdelta' % (out, n, int(t))
+        os.makedirs('%s/tmp-%s' % (out, game), exist_ok=True); x = '%s/tmp-%s/disc%d-track%02d.xdelta' % (out, game, n, int(t))          # own folder: several games at the same time
         subprocess.check_call(['xdelta3', '-e', '-9', '-S', 'lzma', '-f', '-A', '-s', a[t], b[t], x])      # -A: no local file names inside
         q = subprocess.Popen(['xdelta3', '-d', '-c', '-s', a[t], x], stdout=subprocess.PIPE); h = hashlib.sha1()             # not written: the disk is small
         while c := q.stdout.read(1 << 22): h.update(c)
         assert q.wait() == 0 and h.hexdigest() == hb, x
         f.write(x, os.path.basename(x)); os.remove(x); table.append('| %d | %s | `%s` | `%s` |' % (n, os.path.basename(a[t]), ha, hb)); print(k, t, 'patched')
 open('%s/%s-sha1.md' % (out, game), 'w').write('\n'.join(table) + '\n')
-f.write('%s/docs/release/%s.txt' % (ROOT, game), 'README.txt'); f.close()
+f.write('%s/docs/release/%s.txt' % (ROOT, game), 'README.txt'); f.close(); os.rmdir('%s/tmp-%s' % (out, game))
 print(z, os.path.getsize(z) >> 20, 'MB')

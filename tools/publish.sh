@@ -6,7 +6,10 @@ cd "$(dirname "$0")/.."; R=$PWD; k=$1; tag=${2:-v1.0}; w=$R/work/pub/$k; py=$R/w
 read -r slug zip title < <($py -c "import sys; sys.path.insert(0,'tools'); from pages import G; g=G['$k']; print(g['slug'], 'dist/%s-en-$tag.zip' % g['zip'], g['title'])")
 orig=$($py -c "import sys; sys.path.insert(0,'tools'); from pages import G; print(G['$k']['title'])")
 test -f "$zip"; test "$(stat -f %z "work/pages/$k/media/$slug.gif")" -le 1000000
-[ -d "$w" ] || git worktree add -q -B "pub-$k" "$w" main
+if git rev-parse -q --verify "pub-$k" >/dev/null; then      # published before: go on from there, so that the push is a normal one
+  [ -d "$w" ] || git worktree add -q "$w" "pub-$k"
+  git -C "$w" merge -q --no-edit main
+else git worktree add -q -b "pub-$k" "$w" main; fi
 rm -rf "$w/docs/media"; mkdir -p "$w/docs/media" "$w/dist" "$w/work"; cp work/pages/"$k"/media/* "$w/docs/media/"; cp "dist/$k-sha1.md" "$w/dist/"
 (cd "$w"; $py tools/pages.py "$k"; git add README.md docs/media; git diff --cached --quiet || git commit -qm "$orig: public page with screenshots
 
